@@ -1,0 +1,19 @@
+﻿# Python & Moi truong ao
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Du lieu cuc bo, DB va bo anh train/test nang
+derma_local.db
+local_storage/
+data/
+setup_project.py
+setup_frontend.py
+
+# Next.js & Node.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env*.local
