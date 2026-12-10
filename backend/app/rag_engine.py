@@ -68,7 +68,7 @@ class SkincareRAGEngine:
                 - Sản phẩm đề xuất: {[s['name'] for s in matched_skus[:3]]}
                 Trả về JSON đúng 4 trường: "clinical_summary", "ingredients_to_prioritize" (mảng), "ingredients_to_avoid" (mảng), "routine" (gồm "morning" và "evening", mỗi mảng 3 bước).
                 """
-                resp = self.gemini.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+                resp = self.gemini.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
                 clean = resp.text.strip().removeprefix("```json").removesuffix("```").strip()
                 rag_advice = json.loads(clean)
             except Exception:

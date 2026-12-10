@@ -46,6 +46,12 @@ class HybridSkinFeatureExtractor:
         b_vals = lab[:, :, 2][idx].astype(np.float32)
         lbp_vals = lbp[idx]
 
+        # --- CHUAN HOA TUYEN TINH THUC NGHIEM VE THANG DO TRUC QUAN [5, 98] ---
+        # Luu y: Cac hang so ben duoi chi dung de quy doi mien gia tri vat ly sang thang 0-100
+        # cho bieu do Radar UI. Khi dua vao mo hinh AI, StandardScaler (Z-score) se triet tieu
+        # hoan toan phep bien doi tuyen tinh nay nen khong anh huong den trong so hoc may.
+        # 1. specular_ratio thuong nam trong [0.00, 0.20] -> nhan 350.0 quy doi 20% thanh 70 diem.
+        # 2. 130.0 la nguong sang trung tinh kenh V (HSV); phan vuot nguong nhan 0.45 (toi da ~30 diem).
         specular_ratio = float(np.mean((v_vals >= 215) & (s_vals <= 55)))
         oiliness_score = float(np.clip(specular_ratio * 350.0 + (np.percentile(v_vals, 90) - 130.0) * 0.45, 5.0, 98.0))
 
@@ -53,8 +59,10 @@ class HybridSkinFeatureExtractor:
         hist = hist + 1e-8
         lbp_energy = float(np.sum(hist ** 2))
         lbp_entropy = float(-np.sum(hist * np.log2(hist)))
-        roughness_score = float(np.clip((lbp_entropy - 1.8) * 38.0, 5.0, 98.0))
 
+        # 3. LBP Entropy (10 bins, max ly thuyet log2(10)=3.32) tren da nguoi dao dong trong [1.8, 3.2] bits.
+        # Tru day 1.8 va nhan 38.0 de trai deu khoang bien thien tu nhien sang thang do nham [0, 98].
+        roughness_score = float(np.clip((lbp_entropy - 1.8) * 38.0, 5.0, 98.0))
         vec = np.array([
             specular_ratio,
             oiliness_score / 100.0,

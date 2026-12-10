@@ -46,15 +46,40 @@ class SkinAnalysisEngine:
             self.cnn_model = backbone.to(self.device).eval()
 
     def _crop_face_if_needed(self, img_bgr: np.ndarray) -> np.ndarray:
+        """Cat gon vung khuon mat de loai bo phong nen thua tu webcam/dien thoai."""
         h, w, _ = img_bgr.shape
         gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
         faces = self.segmenter.face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(80, 80))
         if len(faces) > 0:
             fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])
-            if (fw * fh) < 0.65 * (w * h):
-                pad_x, pad_y = int(fw * 0.15), int(fh * 0.18)
+            if (fw * fh) < 0.72 * (w * h):
+                pad_x, pad_y = int(fw * 0.10), int(fh * 0.12)
                 return img_bgr[max(0, fy - pad_y):min(h, fy + fh + pad_y), max(0, fx - pad_x):min(w, fx + fw + pad_x)]
         return img_bgr
+
+    def _restore_micro_texture(self, img_bgr: np.ndarray) -> np.ndarray:
+        """Khoi phuc nhe vi cau truc lo chan long bi bo loc lam min cua webcam/smartphone xoa mo."""
+        blur = cv2.GaussianBlur(img_bgr, (0, 0), sigmaX=1.5)
+        return cv2.addWeighted(img_bgr, 1.25, blur, -0.25, 0)
+
+    def _predict_cnn_tta(self, img_bgr: np.ndarray) -> np.ndarray:
+        """Test-Time Augmentation (3 goc nhin) giup on dinh du doan tren anh camera thuc te."""
+        img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+        h, w, _ = img_rgb.shape
+
+        # Bien the 1: Anh chuan
+        v1 = self.eval_tf(img_rgb)
+        # Bien the 2: Lat ngang doi xung
+        v2 = self.eval_tf(cv2.flip(img_rgb, 1))
+        # Bien the 3: Cat can vung trung tam da mat (loai bo toc va vien ngoai)
+        margin_h, margin_w = int(h * 0.12), int(w * 0.12)
+        center_crop = img_rgb[margin_h:h - margin_h, margin_w:w - margin_w]
+        v3 = self.eval_tf(center_crop if center_crop.size > 0 else img_rgb)
+
+        batch = torch.stack([v1, v2, v3]).to(self.device)
+        with torch.no_grad():
+            probs = torch.softmax(self.cnn_model(batch), dim=1).mean(dim=0).cpu().numpy()
+        return probs
 
     def analyze_facial_skin(self, image_bytes: bytes) -> dict:
         t0 = time.perf_counter()
@@ -65,20 +90,23 @@ class SkinAnalysisEngine:
 
         img_cropped = self._crop_face_if_needed(img_bgr)
         img_320 = cv2.resize(img_cropped, (320, 320))
+        img_enhanced = self._restore_micro_texture(img_320)
+
         seg = self.segmenter.segment(img_320)
-        hybrid_vec, stats = self.extractor.extract(img_320, seg["mask_t"], seg["mask_u"], seg["mask_full"])
+        hybrid_vec, stats = self.extractor.extract(img_enhanced, seg["mask_t"], seg["mask_u"], seg["mask_full"])
 
         if self.artifact is not None and self.cnn_model is not None:
-            img_rgb = cv2.cvtColor(img_cropped, cv2.COLOR_BGR2RGB)
-            tensor = self.eval_tf(img_rgb).unsqueeze(0).to(self.device)
-            with torch.no_grad():
-                cnn_probs = torch.softmax(self.cnn_model(tensor), dim=1).squeeze(0).cpu().numpy()
+            cnn_probs = self._predict_cnn_tta(img_enhanced)
 
             phys_s = self.artifact["phys_scaler"].transform(hybrid_vec[:24].reshape(1, -1))
             meta_X = np.concatenate([cnn_probs.reshape(1, -1), phys_s], axis=1)
             meta_probs = self.artifact["meta_clf"].predict_proba(meta_X)[0]
 
-            probs = 0.75 * cnn_probs + 0.25 * meta_probs
+            raw_probs = 0.75 * cnn_probs + 0.25 * meta_probs
+            # Temperature scaling (T=0.75) bu tru phan lam phang xac suat do label_smoothing
+            scaled = np.power(np.clip(raw_probs, 1e-6, 1.0), 1.0 / 0.75)
+            probs = scaled / np.sum(scaled)
+
             classes = self.artifact["classes"]
             best_idx = int(np.argmax(probs))
             pred_type = classes[best_idx]

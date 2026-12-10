@@ -101,12 +101,17 @@ class RecommendRequest(BaseModel):
 
 @app.post("/api/v1/consultations/recommend")
 def recommend_consultation(req: RecommendRequest, db: Session = Depends(get_db)):
-    scan = db.query(SkinScan).filter(SkinScan.id == req.scan_id).first()
+    scan = db.query(SkinScan).filter(SkinScan.id == req.scan_id, SkinScan.spa_id == req.spa_id).first()
     if not scan:
-        raise HTTPException(status_code=404, detail="Khong tim thay ma lan quet da.")
+        raise HTTPException(status_code=404, detail="Khong tim thay ma lan quet da thuoc co so Spa nay.")
 
     clean_phone = req.customer_profile.phone.strip()
-    customer = db.query(Customer).filter(Customer.phone == clean_phone).first()
+    # Bat buoc ket hop ca phone va spa_id de cach ly du lieu giua cac Spa (Multi-tenant Isolation)
+    customer = (
+        db.query(Customer)
+        .filter(Customer.phone == clean_phone, Customer.spa_id == req.spa_id)
+        .first()
+    )
     if not customer:
         customer = Customer(
             spa_id=req.spa_id,
@@ -118,7 +123,6 @@ def recommend_consultation(req: RecommendRequest, db: Session = Depends(get_db))
         db.commit()
         db.refresh(customer)
     else:
-        # Cap nhat lai ho ten va tien su di ung moi nhat neu chuyen vien vua tick them
         customer.full_name = req.customer_profile.full_name.strip()
         customer.allergies = req.customer_profile.allergies
         db.commit()
